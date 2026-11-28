@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Is your job safe from Robert Pattinson?</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@500;800&family=IBM+Plex+Sans:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#d8dde5;--panel:#eef1f5;--ink:#141a2e;--mute:#566077;--red:#d8343a;--line:#aab3c3;--ok:#1f7a55}
+@media (prefers-color-scheme:dark){:root{--bg:#10141f;--panel:#1a2133;--ink:#eef1f7;--mute:#9aa4bb;--red:#ff5a5f;--line:#33405c;--ok:#4cc79a}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "IBM Plex Sans",system-ui,sans-serif}
+h1,h2{font-family:"Bricolage Grotesque",system-ui,sans-serif;line-height:1.05;margin:0}
+a{color:var(--ink)}
+main{max-width:980px;margin:0 auto;padding:clamp(24px,5vw,56px) clamp(16px,4vw,40px) 64px}
+h1{font-size:clamp(38px,7vw,76px);font-weight:800;letter-spacing:-.02em;max-width:15ch}
+.lede{max-width:56ch;color:var(--mute);margin:18px 0 28px}
+.status{font-size:14px;color:var(--mute);margin:0 0 16px;min-height:1.5em}
+.status.err{color:var(--red)}
+.drop{display:grid;place-items:center;text-align:center;gap:6px;min-height:200px;border:2px dashed var(--ink);border-radius:18px;background:var(--panel);cursor:pointer;padding:24px}
+.drop.on{border-style:solid;background:var(--bg)}
+.drop:focus-within{outline:3px solid var(--red);outline-offset:2px}
+.drop input{position:absolute;opacity:0;width:1px;height:1px}
+.drop strong{font:800 22px "Bricolage Grotesque",sans-serif}
+.small{color:var(--mute);font-size:14px}
+.btn{font:500 15px "IBM Plex Sans",sans-serif;background:transparent;color:var(--ink);border:2px solid var(--ink);border-radius:999px;padding:10px 20px;cursor:pointer}
+.btn:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+.stage{display:grid;grid-template-columns:minmax(0,280px) minmax(0,1fr);gap:28px;margin-top:28px;align-items:start}
+@media(max-width:720px){.stage{grid-template-columns:1fr}}
+.photo{width:100%;aspect-ratio:3/4;object-fit:cover;border-radius:14px;border:2px solid var(--ink);background:var(--panel)}
+.big{font:800 clamp(52px,9vw,96px)/1 "Bricolage Grotesque",sans-serif}
+.stamp{display:inline-block;font:800 clamp(24px,4.5vw,40px) "Bricolage Grotesque",sans-serif;border:4px solid var(--red);color:var(--red);padding:6px 16px;border-radius:8px;transform:rotate(-4deg);margin:8px 0 16px}
+.stamp.ok{border-color:var(--ok);color:var(--ok)}
+.verdict{font-size:19px;max-width:48ch;margin:0 0 18px}
+.compare{display:flex;gap:14px;align-items:center;background:var(--panel);border:2px solid var(--ink);border-radius:14px;padding:12px;margin:0 0 18px;max-width:520px}
+.compare img{width:72px;height:90px;object-fit:cover;border-radius:8px;flex:none}
+.credits{margin-top:48px;border-top:2px solid var(--ink);padding-top:18px}
+.credits h2{font-size:22px;margin-bottom:10px}
+.credits ul{margin:0;padding-left:18px;font-size:14px;color:var(--mute)}
+.credits li{margin:4px 0}
+.note{border-left:4px solid var(--red);padding:4px 0 4px 14px;color:var(--mute);max-width:62ch;margin-top:32px;font-size:14px}
+.setup{background:var(--panel);border:2px solid var(--red);border-radius:14px;padding:18px;max-width:62ch}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+  <h1>Is your job safe from Robert Pattinson?</h1>
+  <p class="lede">Upload a photo and we’ll compare your face with his. Look enough like him and your job is safe. Look nothing like him and, well, he might as well apply for it. Your photo stays in your browser.</p>
+  <p class="status" id="st" role="status" aria-live="polite">Loading reference photos…</p>
+  <div id="setup" class="setup" hidden></div>
+  <label class="drop" id="dz" hidden>
+    <input type="file" accept="image/*">
+    <strong>Drop your photo here</strong>
+    <span class="small">or tap to choose a clear, front-facing picture</span>
+  </label>
+  <div id="out"></div>
+
+  <section class="credits" id="credits" hidden aria-labelledby="ch">
+    <h2 id="ch">Photo credits</h2>
+    <ul id="creditList"></ul>
+  </section>
+
+  <p class="note">For entertainment only. This is an unofficial fan project, not affiliated with or endorsed by Robert Pattinson. The score comes from a face-embedding model, is not proof of identity, and can be less reliable across lighting, age and skin tones. Nothing here says anything about your actual job.</p>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.13/dist/face-api.js"></script>
+<script>
+const MODELS = "https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.13/model/";
+const $ = id => document.getElementById(id);
+const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const safeUrl = u => /^https?:\/\//i.test(u || "") ? u : "";
+let references = [];   // [{meta, desc}]
+let modelsReady = null;
+
+function setStatus(msg, err) { const s = $("st"); s.textContent = msg; s.className = "status" + (err ? " err" : ""); }
+
+/* ---------- face engine ---------- */
+function loadModels() {
+  if (!modelsReady) {
+    if (!window.faceapi) return Promise.reject(new Error("The face library did not load. Check your connection and reload."));
+    modelsReady = Promise.all([
+      faceapi.nets.ssdMobilenetv1.loadFromUri(MODELS),
+      faceapi.nets.faceLandmark68Net.loadFromUri(MODELS),
+      faceapi.nets.faceRecognitionNet.loadFromUri(MODELS)
+    ]).catch(e => { modelsReady = null; throw e; });
+  }
+  return modelsReady;
+}
+async function sniff(blob) {
+  const b = new Uint8Array(await blob.slice(0, 16).arrayBuffer());
+  const s = String.fromCharCode(...b);
+  if (b[0] === 0xFF && b[1] === 0xD8) return "jpeg";
+  if (s.startsWith("\x89PNG")) return "png";
+  if (s.startsWith("GIF8")) return "gif";
+  if (s.startsWith("RIFF") && s.slice(8, 12) === "WEBP") return "webp";
+  if (s.slice(4, 8) === "ftyp") { const br = s.slice(8, 12); return /hei|mif1|msf1/.test(br) ? "heic" : /avif/.test(br) ? "avif" : "video/other"; }
+  if (/^\s*</.test(s)) return "html";
+  return b.length ? "unknown" : "empty";
+}
+async function toCanvas(blob) {
+  const kind = await sniff(blob);
+  if (kind === "heic") throw new Error("This is an iPhone HEIC photo with a .jpg name. Re-export it as a real JPEG (or screenshot it) and try again.");
+  if (kind === "html") throw new Error("That file is a web page, not an image. Save the picture itself and upload that.");
+  if (kind === "empty") throw new Error("That file is empty.");
+  let src, w, h;
+  try { src = await createImageBitmap(blob, { imageOrientation: "from-image" }); w = src.width; h = src.height; }
+  catch (e) {
+    src = await new Promise((res, rej) => {
+      const img = new Image();
+      img.onload = () => res(img);
+      img.onerror = () => rej(new Error(`Your browser could not decode that image (detected format: ${kind}). Re-save it as a JPEG or PNG.`));
+      img.src = URL.createObjectURL(blob);
+    });
+    w = src.naturalWidth; h = src.naturalHeight;
+  }
+  const k = Math.min(1, 1280 / Math.max(w, h));
+  const c = document.createElement("canvas");
+  c.width = Math.round(w * k); c.height = Math.round(h * k);
+  c.getContext("2d").drawImage(src, 0, 0, c.width, c.height);
+  return c;
+}
+async function describe(blob) {
+  await loadModels();
+  const c = await toCanvas(blob);
+  const det = await faceapi.detectSingleFace(c, new faceapi.SsdMobilenetv1Options({ minConfidence: .5 })).withFaceLandmarks().withFaceDescriptor();
+  if (!det) throw new Error("No face found. Use a clear, front-facing photo with good light.");
+  return { desc: Array.from(det.descriptor), src: c.toDataURL("image/jpeg", .9) };
+}
+const dist = (a, b) => Math.sqrt(a.reduce((s, v, i) => s + (v - b[i]) ** 2, 0));
+/* Euclidean distance ~0.2 (near identical) to ~0.8 (very different) mapped to 0-100 */
+const score = d => Math.max(0, Math.min(100, Math.round(100 * (1 - (d - .2) / .6))));
+
+/* ---------- verdicts: close = job is safe ---------- */
+const VERDICTS = [
+  [70, "YOUR JOB IS SAFE", "You look so much like him that replacing you would just mean hiring you again. Nobody is touching your desk.", true],
+  [50, "YOUR JOB IS SAFE", "Close enough. HR checked the lineup and decided you’re the original. Carry on.", true],
+  [30, "SLIGHTLY NERVOUS", "Not much resemblance. He’s been spotted near your parking space, so keep your badge handy.", false],
+  [0,  "JOB AT RISK", "You look nothing like him, and that’s the problem. He has the cheekbones, you have the job, and management is doing the maths.", false]
+];
+
+/* ---------- load references from references.json ---------- */
+function showSetup() {
+  $("setup").hidden = false;
+  $("setup").innerHTML = `<strong>Reference photos not found.</strong>
+    <p>This page needs a <code>references.json</code> file and a <code>reference/</code> folder of photos next to it, and it must be served over http (not opened as a file). Run <code>python3 -m http.server</code> in this folder and open <code>http://localhost:8000</code>.</p>`;
+}
+async function loadReferences() {
+  let list;
+  try {
+    const r = await fetch("references.json", { cache: "no-cache" });
+    if (!r.ok) throw new Error("missing");
+    list = await r.json();
+    if (!Array.isArray(list) || !list.length) throw new Error("empty");
+  } catch (e) { setStatus("", false); showSetup(); return; }
+  const failed = [];
+  for (let i = 0; i < list.length; i++) {
+    setStatus(`Preparing reference photo ${i + 1} of ${list.length}…`);
+    const m = list[i];
+    try {
+      const resp = await fetch("reference/" + encodeURIComponent(m.file));
+      if (!resp.ok) throw new Error("fetch");
+      const a = await describe(await resp.blob());
+      references.push({ meta: m, desc: a.desc, url: "reference/" + encodeURIComponent(m.file) });
+    } catch (e) { failed.push(m.file); }
+  }
+  renderCredits(list);
+  if (!references.length) { setStatus("None of the reference photos could be read: " + failed.join(", "), true); return; }
+  setStatus(failed.length ? `Ready. Skipped (no usable face or missing): ${failed.join(", ")}` : "Ready. Upload your photo.");
+  $("dz").hidden = false;
+}
+
+/* ---------- attribution ---------- */
+function creditLine(m) {
+  const title = esc(m.title || m.file);
+  const src = safeUrl(m.sourceUrl);
+  const lic = esc(m.license || "");
+  const licUrl = safeUrl(m.licenseUrl);
+  const author = esc(m.author || "Unknown author");
+  return `“${src ? `<a href="${esc(src)}" target="_blank" rel="noopener">${title}</a>` : title}” by ${author}` +
+    (lic ? `, licensed under ${licUrl ? `<a href="${esc(licUrl)}" target="_blank" rel="noopener">${lic}</a>` : lic}` : "") +
+    (m.changes ? `. ${esc(m.changes)}` : "");
+}
+function renderCredits(list) {
+  $("credits").hidden = false;
+  $("creditList").innerHTML = list.map(m => `<li>${creditLine(m)}</li>`).join("");
+}
+
+/* ---------- matching ---------- */
+async function handle(file) {
+  const out = $("out");
+  try {
+    setStatus("Comparing faces…");
+    const me = await describe(file);
+    const best = references.map(r => ({ r, d: dist(me.desc, r.desc) })).sort((a, b) => a.d - b.d)[0];
+    const pct = score(best.d);
+    const v = VERDICTS.find(x => pct >= x[0]);
+    setStatus("");
+    out.innerHTML = `<div class="stage">
+      <img class="photo" src="${me.src}" alt="Your uploaded photo">
+      <div>
+        <div class="small">Resemblance to Robert Pattinson</div>
+        <div class="big">${pct}%</div>
+        <div class="stamp ${v[3] ? "ok" : ""}">${v[1]}</div>
+        <p class="verdict">${v[2]}</p>
+        <div class="compare"><img src="${best.r.url}" alt="Closest reference photo of Robert Pattinson">
+          <div class="small">Closest reference photo<br>${creditLine(best.r.meta)}</div></div>
+        <button class="btn" id="again">Try another photo</button>
+      </div></div>`;
+    $("again").onclick = () => { out.innerHTML = ""; setStatus("Ready. Upload your photo."); window.scrollTo(0, 0); };
+  } catch (e) { setStatus(e.message, true); }
+}
+const inp = $("dz").querySelector("input");
+inp.addEventListener("change", () => { if (inp.files[0]) handle(inp.files[0]); inp.value = ""; });
+["dragenter", "dragover"].forEach(e => $("dz").addEventListener(e, ev => { ev.preventDefault(); $("dz").classList.add("on"); }));
+["dragleave", "drop"].forEach(e => $("dz").addEventListener(e, ev => { ev.preventDefault(); $("dz").classList.remove("on"); }));
+$("dz").addEventListener("drop", ev => { const f = [...ev.dataTransfer.files].find(x => x.type.startsWith("image/")); if (f) handle(f); });
+
+loadReferences();
+</script>
+</body>
+</html>
