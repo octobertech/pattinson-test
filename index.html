@@ -33,16 +33,20 @@ h1{font-size:clamp(38px,7vw,76px);font-weight:800;letter-spacing:-.02em;max-widt
 .stamp{display:inline-block;font:800 clamp(24px,4.5vw,40px) "Bricolage Grotesque",sans-serif;border:4px solid var(--red);color:var(--red);padding:6px 16px;border-radius:8px;transform:rotate(-4deg);margin:8px 0 16px}
 .stamp.ok{border-color:var(--ok);color:var(--ok)}
 .verdict{font-size:19px;max-width:48ch;margin:0 0 18px}
+.meter{height:10px;max-width:520px;border-radius:999px;background:var(--panel);border:2px solid var(--ink);overflow:hidden;margin:10px 0 18px}
+.meter i{display:block;height:100%;background:var(--red);transition:width .6s ease}
+.meter.ok i{background:var(--ok)}
 .compare{display:flex;gap:14px;align-items:center;background:var(--panel);border:2px solid var(--ink);border-radius:14px;padding:12px;margin:0 0 18px;max-width:520px}
 .compare img{width:72px;height:90px;object-fit:cover;border-radius:8px;flex:none}
 .credits{margin-top:48px;border-top:2px solid var(--ink);padding-top:18px}
 .credits h2{font-size:22px;margin-bottom:10px}
 .credits ul{margin:0;padding-left:18px;font-size:14px;color:var(--mute)}
 .credits li{margin:4px 0}
-.note{border-left:4px solid var(--red);padding:4px 0 4px 14px;color:var(--mute) ;max-width:62ch;margin-top:32px;font-size:14px}
-.note-contact{border-left:4px solid var(--ok);padding:4px 0 4px 14px;color:#ffffff;max-width:62ch;margin-top:32px;font-size:14px}
+.note{border-left:4px solid var(--red);padding:4px 0 4px 14px;color:var(--mute);max-width:62ch;margin-top:32px;font-size:14px}
+.note-contact{border-left:4px solid var(--ok);padding:4px 0 4px 14px;color:var(--mute);max-width:62ch;margin-top:32px;font-size:14px}
 .setup{background:var(--panel);border:2px solid var(--red);border-radius:14px;padding:18px;max-width:62ch}
 [hidden]{display:none!important}
+@media(prefers-reduced-motion:reduce){.meter i{transition:none}}
 </style>
 <script>
   window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };
@@ -67,17 +71,28 @@ h1{font-size:clamp(38px,7vw,76px);font-weight:800;letter-spacing:-.02em;max-widt
     <ul id="creditList"></ul>
   </section>
 
-  <p class="note">For entertainment only. This is an unofficial fan project, not affiliated with or endorsed by Robert Pattinson. The score comes from a face-embedding model, is not proof of identity, and can be less reliable across lighting, age and skin tones. Nothing here says anything about your actual job.</p>
-   <p class="note-contact">For suggestions and web, seo, PR, acting services and jobs requests reach out to octobrtech at gmail </p>
+  <p class="note">For entertainment only. This is an unofficial fan project, not affiliated with or endorsed by Robert Pattinson. The score comes from a face-embedding model and is deliberately generous. It is not proof of identity, and can be less reliable across lighting, age and skin tones. Nothing here says anything about your actual job.</p>
+  <p class="note-contact">For suggestions and web, seo, PR, acting services and jobs requests reach out to octobrtech at gmail</p>
 </main>
 
 <script src="https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.13/dist/face-api.js"></script>
 <script>
 const MODELS = "https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.13/model/";
+const DEFAULT_PERSON = "Robert Pattinson";
+
+/* ---------- scoring knobs: tweak these to taste ----------
+   Typical face-api distances: same person ~0.30-0.45, lookalike ~0.45-0.55, stranger ~0.60-0.80.
+   MIDPOINT: distance that scores 50% before boosting. Raise it = everyone scores higher.
+   SPREAD:   smaller = sharper jump between "match" and "no match".
+   BOOST:    below 1 lifts low scores (0.75 turns a raw 37% into ~47%). 1 = no boost.
+   FLOOR/CEIL: bounds so nobody gets 0% or a suspicious 100%. */
+const TUNE = { MIDPOINT: .58, SPREAD: .075, BOOST: .75, FLOOR: 6, CEIL: 99, CENTROID_WEIGHT: .4 };
+
 const $ = id => document.getElementById(id);
 const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const safeUrl = u => /^https?:\/\//i.test(u || "") ? u : "";
-let references = [];   // [{meta, desc}]
+let references = [];   // [{meta, person, desc, url}]
+let people = {};       // person -> {refs, centroid}
 let modelsReady = null;
 
 function setStatus(msg, err) { const s = $("st"); s.textContent = msg; s.className = "status" + (err ? " err" : ""); }
@@ -110,14 +125,15 @@ async function toCanvas(blob) {
   if (kind === "heic") throw new Error("This is an iPhone HEIC photo with a .jpg name. Re-export it as a real JPEG (or screenshot it) and try again.");
   if (kind === "html") throw new Error("That file is a web page, not an image. Save the picture itself and upload that.");
   if (kind === "empty") throw new Error("That file is empty.");
-  let src, w, h;
+  let src, w, h, url;
   try { src = await createImageBitmap(blob, { imageOrientation: "from-image" }); w = src.width; h = src.height; }
   catch (e) {
     src = await new Promise((res, rej) => {
       const img = new Image();
       img.onload = () => res(img);
       img.onerror = () => rej(new Error(`Your browser could not decode that image (detected format: ${kind}). Re-save it as a JPEG or PNG.`));
-      img.src = URL.createObjectURL(blob);
+      url = URL.createObjectURL(blob);
+      img.src = url;
     });
     w = src.naturalWidth; h = src.naturalHeight;
   }
@@ -125,28 +141,54 @@ async function toCanvas(blob) {
   const c = document.createElement("canvas");
   c.width = Math.round(w * k); c.height = Math.round(h * k);
   c.getContext("2d").drawImage(src, 0, 0, c.width, c.height);
+  if (url) URL.revokeObjectURL(url);
   return c;
 }
-async function describe(blob) {
+function mirror(c) {
+  const m = document.createElement("canvas");
+  m.width = c.width; m.height = c.height;
+  const x = m.getContext("2d");
+  x.translate(m.width, 0); x.scale(-1, 1); x.drawImage(c, 0, 0);
+  return m;
+}
+/* Largest face wins, so a stranger in the background cannot break the match. */
+async function faceDesc(c) {
+  const all = await faceapi.detectAllFaces(c, new faceapi.SsdMobilenetv1Options({ minConfidence: .5 })).withFaceLandmarks().withFaceDescriptors();
+  if (!all.length) return null;
+  all.sort((a, b) => b.detection.box.area - a.detection.box.area);
+  return Array.from(all[0].descriptor);
+}
+/* withMirror adds a second descriptor from the flipped photo: faces are not symmetric,
+   so taking the better of the two removes much of the head-angle bad luck. */
+async function describe(blob, withMirror) {
   await loadModels();
   const c = await toCanvas(blob);
-  const det = await faceapi.detectSingleFace(c, new faceapi.SsdMobilenetv1Options({ minConfidence: .5 })).withFaceLandmarks().withFaceDescriptor();
-  if (!det) throw new Error("No face found. Use a clear, front-facing photo with good light.");
-  return { desc: Array.from(det.descriptor), src: c.toDataURL("image/jpeg", .9) };
+  const desc = await faceDesc(c);
+  if (!desc) throw new Error("No face found. Use a clear, front-facing photo with good light.");
+  const flip = withMirror ? await faceDesc(mirror(c)) : null;
+  return { desc, flip, src: c.toDataURL("image/jpeg", .9) };
 }
 const dist = (a, b) => Math.sqrt(a.reduce((s, v, i) => s + (v - b[i]) ** 2, 0));
-/* Euclidean distance ~0.2 (near identical) to ~0.8 (very different) mapped to 0-100 */
-const score = d => Math.max(0, Math.min(100, Math.round(100 * (1 - (d - .2) / .6))));
+const mean = list => list[0].map((_, i) => list.reduce((s, d) => s + d[i], 0) / list.length);
+
+/* Smooth S-curve (no hard cliff), then a boost so mid and low scores read friendlier. */
+function score(d) {
+  const p = 1 / (1 + Math.exp((d - TUNE.MIDPOINT) / TUNE.SPREAD));
+  const pct = 100 * Math.pow(p, TUNE.BOOST);
+  return Math.max(TUNE.FLOOR, Math.min(TUNE.CEIL, Math.round(pct)));
+}
 
 /* ---------- verdicts: close = job is safe ---------- */
 const VERDICTS = [
-  [70, "YOUR JOB IS SAFE", "You look so much like him that replacing you would just mean hiring you again. Nobody is touching your desk.", true],
-  [50, "YOUR JOB IS SAFE", "Close enough. HR checked the lineup and decided you’re the original. Carry on.", true],
-  [30, "SLIGHTLY NERVOUS", "Not much resemblance. He’s been spotted near your parking space, so keep your badge handy.", false],
+  [75, "YOUR JOB IS SAFE", "You look so much like him that replacing you would just mean hiring you again. Nobody is touching your desk.", true],
+  [55, "YOUR JOB IS SAFE", "Close enough. HR checked the lineup and decided you’re the original. Carry on.", true],
+  [35, "SLIGHTLY NERVOUS", "Not much resemblance. He’s been spotted near your parking space, so keep your badge handy.", false],
   [0,  "JOB AT RISK", "You look nothing like him, and that’s the problem. He has the cheekbones, you have the job, and management is doing the maths.", false]
 ];
 
-/* ---------- load references from references.json ---------- */
+/* ---------- load references from references.json ----------
+   Each entry may carry "person": "Brad Pitt". Without it the entry counts as Robert Pattinson.
+   More photos per person (different angles, lighting, ages) = better and steadier scores. */
 function showSetup() {
   $("setup").hidden = false;
   $("setup").innerHTML = `<strong>Reference photos not found.</strong>
@@ -167,12 +209,14 @@ async function loadReferences() {
     try {
       const resp = await fetch("reference/" + encodeURIComponent(m.file));
       if (!resp.ok) throw new Error("fetch");
-      const a = await describe(await resp.blob());
-      references.push({ meta: m, desc: a.desc, url: "reference/" + encodeURIComponent(m.file) });
+      const a = await describe(await resp.blob(), false);
+      references.push({ meta: m, person: m.person || DEFAULT_PERSON, desc: a.desc, url: "reference/" + encodeURIComponent(m.file) });
     } catch (e) { failed.push(m.file); }
   }
   renderCredits(list);
   if (!references.length) { setStatus("None of the reference photos could be read: " + failed.join(", "), true); return; }
+  references.forEach(r => { (people[r.person] = people[r.person] || { refs: [] }).refs.push(r); });
+  Object.values(people).forEach(p => { p.centroid = mean(p.refs.map(r => r.desc)); });
   setStatus(failed.length ? `Ready. Skipped (no usable face or missing): ${failed.join(", ")}` : "Ready. Upload your photo.");
   $("dz").hidden = false;
 }
@@ -193,27 +237,49 @@ function renderCredits(list) {
   $("creditList").innerHTML = list.map(m => `<li>${creditLine(m)}</li>`).join("");
 }
 
-/* ---------- matching ---------- */
+/* ---------- matching ----------
+   Per person: blend the single closest photo with the distance to their average face.
+   Both of your descriptors (original and mirrored) are tried; the better one counts.
+   Then the best-matching person wins. */
+function match(me) {
+  const mine = me.flip ? [me.desc, me.flip] : [me.desc];
+  let top = null;
+  for (const [person, p] of Object.entries(people)) {
+    let bestRef = null;
+    for (const r of p.refs) for (const d of mine) {
+      const x = dist(d, r.desc);
+      if (!bestRef || x < bestRef.d) bestRef = { r, d: x };
+    }
+    const dc = Math.min(...mine.map(d => dist(d, p.centroid)));
+    const w = p.refs.length > 1 ? TUNE.CENTROID_WEIGHT : 0;
+    const d = (1 - w) * bestRef.d + w * dc;
+    if (!top || d < top.d) top = { person, d, ref: bestRef.r };
+  }
+  return top;
+}
+
 async function handle(file) {
   const out = $("out");
   try {
     setStatus("Comparing faces…");
-    const me = await describe(file);
-    const best = references.map(r => ({ r, d: dist(me.desc, r.desc) })).sort((a, b) => a.d - b.d)[0];
+    const me = await describe(file, true);
+    const best = match(me);
     const pct = score(best.d);
     const v = VERDICTS.find(x => pct >= x[0]);
     setStatus("");
     out.innerHTML = `<div class="stage">
       <img class="photo" src="${me.src}" alt="Your uploaded photo">
       <div>
-        <div class="small">Resemblance to Robert Pattinson</div>
+        <div class="small">Resemblance score</div>
         <div class="big">${pct}%</div>
+        <div class="meter ${v[3] ? "ok" : ""}" aria-hidden="true"><i style="width:0"></i></div>
         <div class="stamp ${v[3] ? "ok" : ""}">${v[1]}</div>
         <p class="verdict">${v[2]}</p>
-        <div class="compare"><img src="${best.r.url}" alt="Closest reference photo of Robert Pattinson">
-          <div class="small">Closest reference photo<br>${creditLine(best.r.meta)}</div></div>
+        <div class="compare"><img src="${best.ref.url}" alt="Closest reference photo, ${esc(best.person)}">
+          <div class="small"><strong>Closest match: ${esc(best.person)}</strong><br>${creditLine(best.ref.meta)}</div></div>
         <button class="btn" id="again">Try another photo</button>
       </div></div>`;
+    requestAnimationFrame(() => { const i = out.querySelector(".meter i"); if (i) i.style.width = pct + "%"; });
     $("again").onclick = () => { out.innerHTML = ""; setStatus("Ready. Upload your photo."); window.scrollTo(0, 0); };
   } catch (e) { setStatus(e.message, true); }
 }
