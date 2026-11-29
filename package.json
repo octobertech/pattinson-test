@@ -1,0 +1,20 @@
+{
+  "name": "pattinson-test",
+  "version": "1.0.0",
+  "description": "Is your job safe from Robert Pattinson? - A face comparison app",
+  "main": "index.html",
+  "scripts": {
+    "dev": "python3 -m http.server 8000",
+    "build": "echo 'Static site - no build required'"
+  },
+  "keywords": [
+    "face-recognition",
+    "robert-pattinson",
+    "face-comparison"
+  ],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "@vercel/analytics": "^1.1.1"
+  }
+}
